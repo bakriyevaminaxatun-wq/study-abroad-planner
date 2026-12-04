@@ -1,1 +1,6 @@
 program_id,official_deadline_text,official_next_deadline_date,official_tuition_per_year,official_tuition_currency,checked_on,checked_by,notes
+3,"15 June for winter term; 15 January for summer term",2027-01-15,,,2026-12-04,Amina,"Tuition not mentioned on this page"
+9,"30 April for the semester starting in September",2027-04-30,6400,EUR,2026-12-04,Claude (AI),"Page: 3,200 EUR per semester x 2; no year stated, 2027 assumed"
+19,"App. deadline Non-EU/EEA: 1 Feb '27 (start 1 Sep '27)",2027-02-01,34200,EUR,2026-12-04,Claude (AI),"Studyinnl 2027/2028 tab; 1-year programme"
+27,"15 January 2027 (autumn 2027)",2027-01-15,150000,SEK,2026-12-04,Claude (AI),"Page: total 300,000 SEK, first instalment 75,000 SEK; 2-year programme, so 150,000 per year"
+34,"Final international round: 14 May 2027 to 8 July 2027",2027-07-08,34815,GBP,2026-12-04,Claude (AI),"2027-28 full-time international fee; rolling rounds, last round closes 8 July 2027"
