@@ -30,6 +30,7 @@ TEXT = {
            "no_db": "Database not found. Run: python data/load_sheet.py", "sources": "Sources",
            "caveats": "Please note", "field": "Field of study", "gpa": "GPA", "english": "English level",
            "countries": "Target countries", "savings": "Savings (AZN)", "monthly": "Monthly saving (AZN)",
+           "score": "IELTS score (0 = no test yet)", "budget": "Total study budget (AZN)",
            "saved": "Profile saved.", "language": "Language"},
     "az": {"title": "Xaricdə Təhsil Planlaşdırıcısı", "chat": "Təqaüdlər, son tarixlər və ya büdcə haqqında soruşun...",
            "profile": "Profiliniz", "save": "Profili saxla", "steps": "Agent addımları", "no_steps": "Hələ addım yoxdur.",
@@ -38,6 +39,7 @@ TEXT = {
            "no_db": "Verilənlər bazası tapılmadı. İşə salın: python data/load_sheet.py", "sources": "Mənbələr",
            "caveats": "Nəzərə alın", "field": "İxtisas sahəsi", "gpa": "GPA", "english": "İngilis dili səviyyəsi",
            "countries": "Hədəf ölkələr", "savings": "Yığım (AZN)", "monthly": "Aylıq qənaət (AZN)",
+           "score": "IELTS balı (0 = hələ imtahan yoxdur)", "budget": "Təhsil üçün ümumi büdcə (AZN)",
            "saved": "Profil saxlanıldı.", "language": "Dil"},
 }
 
@@ -69,7 +71,7 @@ def render_steps(result, t):
         st.caption(t["no_steps"]); return
     for s in result.steps:
         label = {"tool_call": "🔧", "tool_result": "📥", "tool_error": "⚠️", "invalid_tool_call": "❌",
-                 "approval": "✋", "final": "✅"}.get(s.kind, "•")
+                 "approval": "✋", "final": "✅", "repeated_tool_call": "🔁", "cost_limit": "🛑"}.get(s.kind, "•")
         with st.expander(f"{label} {s.n}. {s.kind} {s.name or ''}".strip(), expanded=False):
             if s.arguments:
                 st.code(json.dumps(s.arguments, ensure_ascii=False, indent=2), language="json")
@@ -113,10 +115,14 @@ def main():
             countries = st.text_input(t["countries"], cur.get("target_countries") or "")
             savings = st.number_input(t["savings"], 0.0, 1_000_000.0, float(cur.get("savings_azn") or 0.0), 50.0)
             monthly = st.number_input(t["monthly"], 0.0, 100_000.0, float(cur.get("monthly_saving_azn") or 0.0), 10.0)
+            score = st.number_input(t["score"], 0.0, 9.0, float(cur.get("language_score") or 0.0), 0.5)
+            budget = st.number_input(t["budget"], 0.0, 10_000_000.0, float(cur.get("study_budget_azn") or 0.0), 500.0)
             if st.form_submit_button(t["save"]):
                 update_user_profile(USER_ID, {"field_of_study": field, "gpa": gpa, "english_level": eng,
                                               "target_countries": countries, "savings_azn": savings,
-                                              "monthly_saving_azn": monthly}, db_path=DB_PATH)
+                                              "monthly_saving_azn": monthly,
+                                              "language_score": score or None,
+                                              "study_budget_azn": budget}, db_path=DB_PATH)
                 st.success(t["saved"])
 
     ss = st.session_state

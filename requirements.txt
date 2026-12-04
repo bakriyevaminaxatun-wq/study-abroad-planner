@@ -6,3 +6,4 @@ sentence-transformers
 streamlit
 openai
 matplotlib
+anthropic

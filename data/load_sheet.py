@@ -64,6 +64,84 @@ def read_sheet(ws):
         yield dict(zip(headers, row))
 
 
+NEW_PROFILE_COLUMNS = {"language_score": "REAL", "study_budget_azn": "REAL"}
+
+
+def migrate(con):
+    """Add new columns to an existing user_profiles table (student data is kept)."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(user_profiles)")}
+    for col, typ in NEW_PROFILE_COLUMNS.items():
+        if col not in have:
+            con.execute(f"ALTER TABLE user_profiles ADD COLUMN {col} {typ}")
+
+
+def _verified(r):
+    """Why a row cannot be loaded, or None if it has a source and a verification date."""
+    if not to_text(r.get("source_url")):
+        return "no source_url"
+    if not to_date_text(r.get("last_verified")):
+        return "not verified yet (last_verified empty)"
+    return None
+
+
+COUNTRY_COST_KINDS = {"visa_fee", "health_insurance_monthly", "residence_permit_fee", "other_one_time"}
+
+
+def load_programs(con, wb):
+    """Programs, Living_Costs and Country_Costs tabs. Missing tabs are fine (0 rows)."""
+    rep = {"programs": [], "living_costs": 0, "country_costs": 0, "skipped_programs": []}
+    if "Programs" in wb.sheetnames:
+        for r in read_sheet(wb["Programs"]):
+            pid, uni, prog = r.get("id"), to_text(r.get("university")), to_text(r.get("program_name"))
+            if pid in (None, "") or not uni or not prog:
+                continue
+            why = _verified(r) or (None if to_text(r.get("country")) else "no country")
+            if why:
+                rep["skipped_programs"].append((pid, prog, why)); continue
+            dur = to_num(r.get("duration_months"))
+            con.execute(
+                """INSERT INTO programs (id,university,program_name,country,city,field,degree,min_gpa,
+                   min_gpa_text,language_requirements,min_language_score,tuition_per_year,tuition_currency,
+                   duration_months,application_fee,fee_currency,deadline_text,next_deadline_date,
+                   required_documents,source_url,last_verified,notes)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (int(pid), uni, prog, to_text(r.get("country")), to_text(r.get("city")),
+                 to_text(r.get("field")), to_text(r.get("degree")), to_num(r.get("min_gpa")),
+                 to_text(r.get("min_gpa")), to_text(r.get("language_requirements")),
+                 to_num(r.get("min_language_score")), to_num(r.get("tuition_per_year")),
+                 (to_text(r.get("tuition_currency")) or "").upper() or None,
+                 int(dur) if dur is not None else None, to_num(r.get("application_fee")),
+                 (to_text(r.get("fee_currency")) or "").upper() or None,
+                 to_text(r.get("deadline")), iso_or_none(r.get("next_deadline_date")),
+                 to_text(r.get("required_documents")), to_text(r.get("source_url")),
+                 to_date_text(r.get("last_verified")), to_text(r.get("notes"))))
+            rep["programs"].append((int(pid), prog))
+    if "Living_Costs" in wb.sheetnames:
+        for r in read_sheet(wb["Living_Costs"]):
+            city, amount, cur = to_text(r.get("city")), to_num(r.get("monthly_cost")), to_text(r.get("currency"))
+            if not city or amount is None or not cur or _verified(r):
+                continue
+            con.execute("INSERT INTO living_costs VALUES (?,?,?,?,?,?,?)",
+                        (city, to_text(r.get("country")), amount, cur.upper(), to_text(r.get("source_url")),
+                         to_date_text(r.get("last_verified")), to_text(r.get("notes"))))
+            rep["living_costs"] += 1
+    if "Country_Costs" in wb.sheetnames:
+        for r in read_sheet(wb["Country_Costs"]):
+            country, kind = to_text(r.get("country")), (to_text(r.get("kind")) or "").lower()
+            amount, cur = to_num(r.get("amount")), to_text(r.get("currency"))
+            if not country or amount is None or not cur or _verified(r):
+                continue
+            if kind not in COUNTRY_COST_KINDS:
+                rep["skipped_programs"].append((country, kind, f"unknown country cost kind; use {sorted(COUNTRY_COST_KINDS)}"))
+                continue
+            con.execute("INSERT INTO country_costs VALUES (?,?,?,?,?,?,?,?)",
+                        (country, kind, to_text(r.get("label")) or kind, amount, cur.upper(),
+                         to_text(r.get("source_url")), to_date_text(r.get("last_verified")),
+                         to_text(r.get("notes"))))
+            rep["country_costs"] += 1
+    return rep
+
+
 def load(xlsx_path, db_path=None, rates_path=None):
     xlsx_path = Path(xlsx_path)
     db_path = Path(db_path or HERE / "planner.sqlite")
@@ -73,8 +151,11 @@ def load(xlsx_path, db_path=None, rates_path=None):
 
     con = sqlite3.connect(db_path)
     con.execute("PRAGMA foreign_keys = OFF")
-    con.executescript("DROP TABLE IF EXISTS cost_items; DROP TABLE IF EXISTS scholarships;")
+    con.executescript("DROP TABLE IF EXISTS cost_items; DROP TABLE IF EXISTS scholarships; "
+                      "DROP TABLE IF EXISTS programs; DROP TABLE IF EXISTS living_costs; "
+                      "DROP TABLE IF EXISTS country_costs;")
     con.executescript((HERE / "schema.sql").read_text(encoding="utf-8"))
+    migrate(con)
     con.execute("PRAGMA foreign_keys = ON")
 
     loaded_ids = set()
@@ -122,6 +203,7 @@ def load(xlsx_path, db_path=None, rates_path=None):
                     (app_id, kind.lower(), to_text(r.get("label")) or kind, amount, cur.upper(),
                     to_text(r.get("source_url")), to_date_text(r.get("last_verified"))))
         report["cost_items"] += 1
+    report.update(load_programs(con, wb))
     con.commit(); con.close()
 
     rates, dates, sources = {}, {}, {}
@@ -144,5 +226,7 @@ if __name__ == "__main__":
     xlsx = sys.argv[1] if len(sys.argv) > 1 else HERE / "study_abroad_data_sheet.xlsx"
     rep = load(xlsx, sys.argv[2] if len(sys.argv) > 2 else None)
     print(f"Loaded {len(rep['loaded'])} scholarships, {rep['cost_items']} cost items, {rep['rates']} rates.")
-    for sid, name, why in rep["skipped"]:
+    print(f"Loaded {len(rep['programs'])} programs, {rep['living_costs']} living costs, "
+          f"{rep['country_costs']} country costs.")
+    for sid, name, why in rep["skipped"] + rep["skipped_programs"]:
         print(f"  skipped {sid} {name}: {why}")

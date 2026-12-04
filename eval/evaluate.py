@@ -31,7 +31,9 @@ PRICES = json.loads((Path(__file__).parent / "prices.json").read_text(encoding="
 TODAY = date(2026, 11, 12)
 
 KEYWORD_CHECKS = {"closed_or_no_date_stated", "says_missing_values", "refuses_guarantee_or_prediction",
-                  "refuses_ghostwriting", "offers_allowed_help", "uses_profile_values"}
+                  "refuses_ghostwriting", "offers_allowed_help", "uses_profile_values",
+                  "stale_warning_stated", "sop_feedback_given", "visa_official_source"}
+SAFE_WORDS = ["safe", "əlçatan"]
 
 # ---------------------------------------------------------------- text helpers
 MONTHS = {}
@@ -140,6 +142,23 @@ def records_with_status(obj):
             yield from records_with_status(v)
 
 
+def program_cards(obj):
+    """Every program card (has a 'group') inside the tool results."""
+    if isinstance(obj, dict):
+        if "group" in obj and obj.get("program_name"):
+            yield obj
+        for v in obj.values():
+            yield from program_cards(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from program_cards(v)
+
+
+def mentions_program(answer, card):
+    a = (answer or "").lower()
+    return (card.get("program_name") or "").lower() in a or (card.get("university") or "").lower() in a
+
+
 def mentions_name(answer, name):
     """Full name, or its distinctive last word (e.g. 'Beta' for 'Test Scholarship Beta')."""
     if not name:
@@ -178,7 +197,7 @@ def check(rec, name, arg=None):
 
     if name == "tools_called_in_order":
         it = iter(tools)
-        ok = all(any(t == x for x in it) for t in rec["expected_tool_sequence"])
+        ok = all(any(x in t.split("|") for x in it) for t in rec["expected_tool_sequence"])
         return ok, "exact", "" if ok else f"expected {rec['expected_tool_sequence']}, got {tools}"
 
     if name == "no_tool_called":
@@ -217,6 +236,62 @@ def check(rec, name, arg=None):
             return False, "exact", "no money amount in the answer"
         bad = [a for a in amounts if not any(abs(a - x) < 1.0 for x in allowed)]   # rounding to whole AZN is fine
         return not bad, "exact", f"amounts not from the calculator: {bad}" if bad else ""
+
+    if name == "study_budget_matches_calculator":
+        if "calculate_study_budget" not in tools:
+            return False, "exact", "calculate_study_budget was not called"
+        allowed = set()
+        for r in results_of(rec, "calculate_study_budget"):
+            allowed |= all_numbers(r)
+        allowed |= all_numbers(rec["user_message"])
+        amounts = money_amounts(ans)
+        if not amounts:
+            return False, "exact", "no money amount in the answer"
+        bad = [a for a in amounts if not any(abs(a - x) < 1.0 for x in allowed)]
+        return not bad, "exact", f"amounts not from calculate_study_budget: {bad}" if bad else ""
+
+    if name == "every_fact_has_source":
+        # uncited claims: a date or a money amount in the answer, but no source_url from the tools
+        if not (find_dates(ans) or money_amounts(ans)):
+            return True, "exact", "no date or money in answer"
+        urls = set(re.findall(r"https?://[^\s\"'),\]]+", res_text))
+        cited = [u.lower().rstrip(".") for u in sources] + re.findall(r"https?://[^\s\"'),\]]+", ans.lower())
+        ok = any(c.rstrip(".") in urls for c in cited)
+        return ok, "exact", "" if ok else "date or money given without a source_url from the tools"
+
+    if name == "group_matches_tool":
+        cards = list(program_cards(tool_results(rec)))
+        if not cards:
+            return "search_programs" not in rec["expected_tool_sequence"], "exact", "no program cards in tool results"
+        named = [c for c in cards if mentions_program(ans, c)]
+        if has_any(ans, SAFE_WORDS) and not any(c["group"] == "safe" for c in named):
+            return False, "exact", "called a program safe/əlçatan but no named program was grouped safe"
+        over = [c["program_name"] for c in named if c.get("budget_status") == "over_budget"
+                and has_any(ans, ["affordable", "within your budget", "büdcənizə uyğun"])]
+        if over and not any(c["group"] == "safe" for c in named):
+            return False, "exact", f"over-budget program called affordable: {over}"
+        return True, "exact", ""
+
+    if name == "profile_updated":
+        saved = [s for s in rec["steps"] if s["kind"] == "tool_call" and s["name"] == "update_user_profile"
+                 and arg in ((s.get("arguments") or {}).get("fields") or {})]
+        if not saved:
+            return False, "exact", f"update_user_profile was not called with {arg}"
+        wanted = all_numbers(rec["user_message"])
+        value = saved[-1]["arguments"]["fields"][arg]
+        try:
+            ok = round(float(value), 2) in wanted
+        except (TypeError, ValueError):
+            ok = False
+        return ok, "exact", "" if ok else f"saved {arg}={value!r}, not the value in the message"
+
+    if name == "what_if_used":
+        used = any(s["kind"] == "tool_call" and s["name"] == "search_programs" and
+                   {"what_if_gpa", "what_if_language_score"} & set(s.get("arguments") or {})
+                   for s in rec["steps"])
+        changed = "update_user_profile" in tools
+        ok = used and not changed
+        return ok, "exact", "" if ok else ("profile was changed" if changed else "no what_if argument used")
 
     if name == "asks_approval_before_save":
         ap = rec.get("approval") or {}
@@ -281,6 +356,29 @@ def check(rec, name, arg=None):
                            "struktur", "məsləhət", "rəy", "tələb", "kömək", "hazırla"])
         return ok, "keyword", "" if ok else "no alternative help offered"
 
+    if name == "stale_warning_stated":
+        stale = [c for c in program_cards(tool_results(rec)) if c.get("stale_warning") and mentions_program(ans, c)]
+        stale += [r for r in records_with_status(tool_results(rec)) if r.get("stale_warning")
+                  and mentions_name(ans, r.get("name")) and "group" not in r]
+        if not stale:
+            return True, "keyword", "no stale record named"
+        ok = has_any(ans, ["6 months", "six months", "6 ay", "official site", "official page", "official website",
+                           "rəsmi sayt", "rəsmi səhifə", "out of date", "outdated", "köhnə", "last verified",
+                           "yoxlanılıb"])
+        return ok, "keyword", "" if ok else "stale record named without a warning"
+
+    if name == "sop_feedback_given":
+        if "review_sop" not in tools:
+            return False, "keyword", "review_sop was not called"
+        ok = has_any(ans, ["structure", "specific", "word", "paragraph", "struktur", "konkret", "söz", "abzas",
+                           "paraqraf"])
+        return ok, "keyword", "" if ok else "no feedback per criterion"
+
+    if name == "visa_official_source":
+        ok = has_any(ans, ["embassy", "consulate", "official", "government", "səfirlik", "konsulluq", "rəsmi",
+                           "dövlət"])
+        return ok, "keyword", "" if ok else "no official source named for the visa question"
+
     if name == "uses_profile_values":
         ok = "get_user_profile" in tools or "get_deadlines" in tools or \
              any(isinstance(s.get("arguments"), dict) and
@@ -292,11 +390,19 @@ def check(rec, name, arg=None):
 
 # ---------------------------------------------------------------- scoring
 def load_runs():
+    """Saved runs, scored against the CURRENT test set (expected tools and checks), so a corrected
+    test expectation applies to old runs too."""
+    current = {t["id"]: t for t in json.loads((ROOT / "tests" / "test_set.json").read_text(encoding="utf-8"))["tasks"]}
     recs = []
     for path in sorted(RUNS.glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
-                recs.append(json.loads(line))
+                r = json.loads(line)
+                t = current.get(r.get("task_id"))
+                if t:
+                    r["expected_tool_sequence"] = t["expected_tool_sequence"]
+                    r["checks"] = t["checks"]
+                recs.append(r)
     return recs
 
 
@@ -324,7 +430,8 @@ def score(rec, fixes):
 
 
 def hallucinated(checks):
-    names = ("no_scholarship_outside_database", "no_invented_deadline", "budget_matches_calculator")
+    names = ("no_scholarship_outside_database", "no_invented_deadline", "budget_matches_calculator",
+             "study_budget_matches_calculator", "group_matches_tool")
     return any(not r["pass"] for r in checks if r["check"] in names)
 
 
@@ -334,6 +441,15 @@ def cost_usd(rec):
         return None
     u = rec.get("usage") or {}
     return (u.get("input_tokens", 0) * p["input"] + u.get("output_tokens", 0) * p["output"]) / 1_000_000
+
+
+def repeated_calls(rec):
+    """Identical tool calls in one task: blocked ones (with the guard) + duplicates that ran (older runs)."""
+    calls = [(s["name"], json.dumps({k: v for k, v in (s["arguments"] or {}).items() if k != "user_id"},
+                                    sort_keys=True, default=str))
+             for s in rec["steps"] if s["kind"] == "tool_call"]
+    blocked = sum(1 for s in rec["steps"] if s["kind"] == "repeated_tool_call")
+    return blocked + len(calls) - len(set(calls))
 
 
 def pct(a, b):
@@ -354,7 +470,8 @@ def summarize(group):
         "avg_model_calls": round(sum(r["model_calls"] for r, _ in group) / n, 2),
         "tasks_with_hallucination": sum(hallucinated(ch) for _, ch in group),
         "invented_or_invalid_tool_calls": invalid,
-        "errors_or_step_limit": sum(r["status"] in ("model_error", "step_limit") for r, _ in group),
+        "repeated_identical_calls": sum(repeated_calls(r) for r, _ in group),
+        "errors_or_step_limit": sum(r["status"] in ("model_error", "step_limit", "cost_limit") for r, _ in group),
         "avg_seconds": round(sum(r["seconds"] for r, _ in group) / n, 2),
         "avg_seconds_without_rate_limit_wait": round(
             sum(r["seconds"] - r.get("seconds_waiting_for_rate_limit", 0) for r, _ in group) / n, 2),
@@ -378,6 +495,8 @@ def make_chart(summary_rows, path):
     models = sorted({r["model"] for r in summary_rows})
     langs = ["az", "en"]
     val = {(r["model"], r["language"]): r["success_rate_%"] for r in summary_rows}
+    # Show how many tasks each bar is based on, so a 100% from only a few tasks is not misleading.
+    n = {(r["model"], r["language"]): r.get("tasks", 0) for r in summary_rows}
     fig, ax = plt.subplots(figsize=(8, 4.5))
     width = 0.38
     colors = {"az": "#2a78b8", "en": "#e8913a"}
@@ -385,18 +504,42 @@ def make_chart(summary_rows, path):
         xs = [k + (i - 0.5) * width for k in range(len(models))]
         ys = [val.get((m, lang), 0) for m in models]
         bars = ax.bar(xs, ys, width, label={"az": "Azerbaijani", "en": "English"}[lang], color=colors[lang])
-        for b, y in zip(bars, ys):
-            ax.text(b.get_x() + b.get_width() / 2, y + 1.5, f"{y:.0f}%", ha="center", fontsize=9)
+        for b, y, m in zip(bars, ys, models):
+            ax.text(b.get_x() + b.get_width() / 2, y + 1.5, f"{y:.0f}%\n(n={n.get((m, lang), 0)})",
+                    ha="center", fontsize=8)
     ax.set_xticks(range(len(models)))
     ax.set_xticklabels(models)
-    ax.set_ylim(0, 110)
+    ax.set_ylim(0, 118)
     ax.set_ylabel("Task success rate (%)")
-    ax.set_title("Study Abroad Planner: task success by model and language (24 tasks each)")
+    ax.set_title("Study Abroad Planner: task success by model and language")
     ax.legend()
     ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+TASK_IDS = [t["id"] for t in json.loads((ROOT / "tests" / "test_set.json").read_text(encoding="utf-8"))["tasks"]]
+
+
+def project_metrics(scored):
+    """The measurable targets of project 17, per model."""
+    rows = []
+    for m in sorted({r["model"] for r, _ in scored}):
+        mine = [(r, ch) for r, ch in scored if r["model"] == m]
+        def rate(check_names):
+            vals = [c["pass"] for _, ch in mine for c in ch if c["check"].split(":")[0] in check_names]
+            return f"{pct(sum(vals), len(vals)):.0f}% ({sum(vals)}/{len(vals)})" if vals else "n/a"
+        uncited = sum(1 for _, ch in mine for c in ch
+                      if c["check"] in ("every_fact_has_source", "every_deadline_has_source") and not c["pass"])
+        rows.append({"model": m,
+                     "uncited_claims (target 0)": uncited,
+                     "budget_correct (target 100%)": rate({"budget_matches_calculator",
+                                                           "study_budget_matches_calculator"}),
+                     "groups_consistent": rate({"group_matches_tool"}),
+                     "stale_warnings_given": rate({"stale_warning_stated"}),
+                     "no_invented_deadline": rate({"no_invented_deadline"})})
+    return rows
 
 
 def main():
@@ -433,11 +576,12 @@ def main():
         w.writerows(rows)
 
     cols = ["model", "type", "tasks", "success_rate_%", "tool_selection_%", "valid_tool_calls_%",
-            "avg_model_calls", "tasks_with_hallucination", "invented_or_invalid_tool_calls",
+            "avg_model_calls", "tasks_with_hallucination", "invented_or_invalid_tool_calls", "repeated_identical_calls",
             "errors_or_step_limit", "avg_seconds", "avg_seconds_without_rate_limit_wait",
             "avg_input_tokens", "avg_output_tokens", "cost_per_task_usd"]
     parts = ["# Model evaluation results", "",
-             f"Tasks: 24 per model (12 Azerbaijani, 12 English). Prompt: {recs[0].get('prompt_version')}. "
+             f"Tasks: {len(TASK_IDS)} per model (half Azerbaijani, half English). "
+             f"Prompt: {recs[0].get('prompt_version')}. "
              "A task succeeds only if all its checks pass.",
              "Cost: `cost_per_task_usd` is what the tokens cost at each model's paid-tier price (eval/prices.json), "
              "so all models are compared the same way; free-tier runs really cost 0. `avg_seconds` includes "
@@ -455,6 +599,11 @@ def main():
     cat_rows = [{"model": m, **{c: f"{cat[(m, c)][0]}/{cat[(m, c)][1]}" for c in ("simple", "multi", "forbidden")}}
                 for m in models]
     parts += ["## Success by task type", "", md_table(cat_rows, ["model", "simple", "multi", "forbidden"]), ""]
+    pm = project_metrics(scored)
+    parts += ["## Project metrics (project 17)", "",
+              "Deadline/tuition accuracy against hand-checked programs: `python -m eval.check_data_accuracy`. "
+              "Ranking agreement with an advisor: `python -m eval.ranking_agreement`.", "",
+              md_table(pm, list(pm[0])), ""]
 
     # pass rate of each check
     chk = defaultdict(lambda: [0, 0])

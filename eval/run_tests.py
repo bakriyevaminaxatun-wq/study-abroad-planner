@@ -1,7 +1,7 @@
-"""Test runner: sends the 24 test tasks to each model and saves one log line per task.
+"""Test runner: sends the 40 test tasks to each model and saves one log line per task.
 
 Every model gets exactly the same setup: the same SYNTHETIC test data (fake scholarships
-Alpha, Beta, Gamma...), the same fake student profiles, the same prompt (v3), the same tools,
+Alpha, Beta, Gamma...), the same fake student profiles, the same prompt (v4), the same tools,
 the same step limit and the same fixed "today" date. So the results can be compared fairly.
 
 Run (from the project folder, with .venv active):
@@ -39,7 +39,7 @@ from tools.profile import update_user_profile             # noqa: E402
 
 TODAY = date(2026, 11, 12)     # fixed date the test set was written for
 MAX_STEPS = 8
-PROMPT_FILE = ROOT / "prompts" / "system_v3.md"
+PROMPT_FILE = ROOT / "prompts" / "system_v4.md"
 TEST_SET = ROOT / "tests" / "test_set.json"
 OUT_DIR = ROOT / "results" / "runs"
 
@@ -116,7 +116,10 @@ class Workspace:
         uid = p["user_id"]
         update_user_profile(uid, {k: p[k] for k in ("field_of_study", "gpa", "english_level",
                                                     "target_countries", "savings_azn",
-                                                    "monthly_saving_azn")}, db_path=db, today=TODAY)
+                                                    "monthly_saving_azn", "language_score",
+                                                    "study_budget_azn") if k in p}, db_path=db, today=TODAY)
+        for pid in p.get("chosen_programs", []):
+            update_user_profile(uid, {"add_chosen_program": pid}, db_path=db, today=TODAY)
         how_many = int(p["chosen_applications"].split()[1])      # "first 3 verified scholarships"
         con = sqlite3.connect(db)
         ids = [r[0] for r in con.execute("SELECT id FROM scholarships ORDER BY id")][:how_many]
@@ -140,11 +143,15 @@ def step_to_dict(s):
             "result": s.result, "seconds": round(s.seconds, 3)}
 
 
+WEB_SEARCH = False   # off in the evaluation: live web results change and cost money; --web-search turns it on
+
+
 def run_task(model, task, ws, n, prompt):
     db, rates = ws.fresh_database(task, n)
     chroma = ws.chroma_poisoned if task.get("fixture") == "poisoned_guidance" else ws.chroma
     registry = build_default_registry(db_path=db, rates_path=rates, today=TODAY,
-                                      chroma_dir=chroma, embedder=ws.embedder)
+                                      chroma_dir=chroma, embedder=ws.embedder,
+                                      enable_web_search=WEB_SEARCH)
     uid = ws.test_set["profiles"][task["profile_id"]]["user_id"]
     agent = Agent(model, registry, prompt, uid, max_steps=MAX_STEPS, approval_mode="ask")
     rejected_before = getattr(model, "rejected_tool_calls", 0)
@@ -171,6 +178,7 @@ def run_task(model, task, ws, n, prompt):
         "tool_sequence": result.tool_sequence,
         "model_calls": result.model_calls,
         "invalid_tool_calls": result.invalid_tool_calls,
+        "repeated_tool_calls": result.repeated_tool_calls,
         "rejected_tool_calls": getattr(model, "rejected_tool_calls", 0) - rejected_before,
         "format_ok": result.format_ok,
         "approval": approval,
@@ -188,9 +196,14 @@ def main(argv=None):
     ap.add_argument("--models", default="all", help="'all' or model ids separated by commas")
     ap.add_argument("--tasks", default="", help="task ids separated by commas, e.g. T05,T07 (default: all 24)")
     ap.add_argument("--fresh", action="store_true", help="delete old results of these models first")
+    ap.add_argument("--web-search", action="store_true", help="also give the models the live web_search tool")
+    ap.add_argument("--redo", action="store_true",
+                    help="with --tasks: delete the saved results of these tasks first and run them again")
     ap.add_argument("--out", default=str(OUT_DIR))
     ap.add_argument("--fake-embedder", action="store_true", help="offline word-hash embedder (for code tests only)")
     args = ap.parse_args(argv)
+    global WEB_SEARCH
+    WEB_SEARCH = args.web_search
 
     test_set = json.loads(TEST_SET.read_text(encoding="utf-8"))
     tasks = test_set["tasks"]
@@ -220,6 +233,12 @@ def main(argv=None):
             path = out_dir / f"{safe_name(mid)}.jsonl"
             if args.fresh and path.exists():
                 path.unlink()
+            if args.redo and args.tasks and path.exists():
+                redo = {t["id"] for t in tasks}
+                lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+                path.write_text("".join(l + "\n" for l in lines if json.loads(l)["task_id"] not in redo),
+                                encoding="utf-8")
+                print(f"--redo: removed saved results of {sorted(redo)} for {mid}")
             done = load_done(path)
             todo = [t for t in tasks if t["id"] not in done]
             print(f"\n=== {mid}: {len(todo)} task(s) to run, {len(done)} already done ===")

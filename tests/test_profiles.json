@@ -1,0 +1,113 @@
+{
+  "note": "SYNTHETIC test profiles (fake students) for evaluation. advisor_ranking: fill with the program ids in the order an education advisor would recommend them, to measure how well the agent's ranking agrees.",
+  "profiles": [
+    {
+      "id": "TP01",
+      "description": "strong profile",
+      "field_of_study": "Computer Science",
+      "gpa": 3.8,
+      "language_score": 7.5,
+      "study_budget_azn": 80000,
+      "savings_azn": 6000,
+      "monthly_saving_azn": 800,
+      "target_countries": "Germany, UK, Netherlands",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP02",
+      "description": "strong profile, small budget",
+      "field_of_study": "Computer Science",
+      "gpa": 3.7,
+      "language_score": 7.0,
+      "study_budget_azn": 15000,
+      "savings_azn": 2000,
+      "monthly_saving_azn": 300,
+      "target_countries": "Germany, Hungary",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP03",
+      "description": "medium profile",
+      "field_of_study": "Economics",
+      "gpa": 3.3,
+      "language_score": 6.5,
+      "study_budget_azn": 40000,
+      "savings_azn": 3000,
+      "monthly_saving_azn": 400,
+      "target_countries": "Germany, Hungary, Türkiye",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP04",
+      "description": "medium profile, no IELTS yet",
+      "field_of_study": "Business Administration",
+      "gpa": 3.2,
+      "language_score": null,
+      "study_budget_azn": 30000,
+      "savings_azn": 1500,
+      "monthly_saving_azn": 300,
+      "target_countries": "UK, Germany",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP05",
+      "description": "weak profile",
+      "field_of_study": "Engineering",
+      "gpa": 2.7,
+      "language_score": 6.0,
+      "study_budget_azn": 30000,
+      "savings_azn": 1000,
+      "monthly_saving_azn": 200,
+      "target_countries": "Hungary, Türkiye",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP06",
+      "description": "weak profile, no IELTS yet",
+      "field_of_study": "Public Policy",
+      "gpa": 2.9,
+      "language_score": null,
+      "study_budget_azn": 20000,
+      "savings_azn": 500,
+      "monthly_saving_azn": 150,
+      "target_countries": "Hungary",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP07",
+      "description": "very small budget",
+      "field_of_study": "Data Science",
+      "gpa": 3.5,
+      "language_score": 6.5,
+      "study_budget_azn": 5000,
+      "savings_azn": 800,
+      "monthly_saving_azn": 100,
+      "target_countries": "Germany, Hungary",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP08",
+      "description": "strong GPA, low IELTS",
+      "field_of_study": "International Relations",
+      "gpa": 3.9,
+      "language_score": 5.5,
+      "study_budget_azn": 50000,
+      "savings_azn": 4000,
+      "monthly_saving_azn": 500,
+      "target_countries": "UK, France",
+      "advisor_ranking": []
+    },
+    {
+      "id": "TP09",
+      "description": "no budget entered yet",
+      "field_of_study": "Computer Science",
+      "gpa": 3.4,
+      "language_score": 7.0,
+      "study_budget_azn": null,
+      "savings_azn": 0,
+      "monthly_saving_azn": 0,
+      "target_countries": "Germany",
+      "advisor_ranking": []
+    }
+  ]
+}

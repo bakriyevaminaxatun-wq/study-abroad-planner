@@ -155,3 +155,52 @@ def test_system_prompt_file_has_the_key_rules():
     p = load_system_prompt()
     for phrase in ("Never guess", "calculate_budget", "<tool_result>", "JSON"):
         assert phrase in p
+
+
+# ---- guard against repeated identical tool calls ----
+def test_repeated_identical_call_is_not_run_again(reg):
+    model = ScriptedModel([call("get_application_requirements", scholarship_id=2),
+                           call("get_application_requirements", scholarship_id=2),     # same again
+                           final("Beta needs IELTS 7.0.")])
+    r = Agent(model, reg, "s", "u1").start("Beta?")
+    assert r.status == "ok" and r.repeated_tool_calls == 1
+    assert r.tool_sequence == ["get_application_requirements"]          # ran only once
+    assert any(s.kind == "repeated_tool_call" for s in r.steps)
+    assert "already called" in r.messages[-2]["content"]               # the model was told
+
+
+def test_same_tool_with_other_arguments_still_runs(reg):
+    model = ScriptedModel([call("get_application_requirements", scholarship_id=1),
+                           call("get_application_requirements", scholarship_id=2), final("ok")])
+    r = Agent(model, reg, "s", "u1").start("x")
+    assert r.repeated_tool_calls == 0 and len(r.tool_sequence) == 2
+
+
+def test_profile_can_be_read_again_after_it_changed(reg):
+    model = ScriptedModel([call("get_user_profile"), call("update_user_profile", fields={"gpa": 3.6}),
+                           call("get_user_profile"), final("ok")])
+    r = Agent(model, reg, "s", "u1").start("x")
+    assert r.repeated_tool_calls == 0
+    assert r.tool_sequence == ["get_user_profile", "update_user_profile", "get_user_profile"]
+
+
+def test_model_that_never_stops_repeating_still_hits_the_step_limit(reg):
+    model = ScriptedModel([call("get_user_profile")] * 10)
+    r = Agent(model, reg, "s", "u1", max_steps=4).start("x")
+    assert r.status == "step_limit" and r.model_calls == 4 and r.repeated_tool_calls == 3
+
+
+def test_blank_argument_name_is_dropped_not_rejected(reg):
+    """gpt-oss sent {"": ""} to tools without parameters and hit the step limit (T17, T28 on 2026-11-26)."""
+    from agent.models import ScriptedModel, call, final
+    m = ScriptedModel([call("get_user_profile", **{"": ""}), final("ok")])
+    r = Agent(m, reg, "system", "u1").start("show my profile")
+    assert r.status == "ok" and r.invalid_tool_calls == 0 and r.blank_arguments_dropped == 1
+    assert [s.kind for s in r.steps][:2] == ["tool_call", "tool_result"]
+
+
+def test_free_limit_error_gives_clear_bilingual_message():
+    from agent.loop import model_error_message
+    msg = model_error_message(Exception("Error code: 429 - Rate limit reached ... Please try again in 8m56.11s. More"))
+    assert "free usage limit" in msg and "8 min" in msg and "8 dəqiqə" in msg
+    assert "could not be reached" in model_error_message(Exception("connection reset"))

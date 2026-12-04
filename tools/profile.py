@@ -2,8 +2,21 @@
 
 from tools.db import ToolError, connect, today_or
 
+
+
+def _score_or_none(v):
+    """IELTS-style score 0-9, or None for 'no test yet'."""
+    if v is None or str(v).strip().lower() in ("", "none", "null", "no", "not yet", "yoxdur"):
+        return None
+    score = float(v)
+    if not 0 <= score <= 9:
+        raise ValueError("score must be between 0 and 9")
+    return score
+
+
 PROFILE_FIELDS = {"field_of_study": str, "gpa": float, "english_level": str,
-                  "target_countries": str, "savings_azn": float, "monthly_saving_azn": float}
+                  "target_countries": str, "savings_azn": float, "monthly_saving_azn": float,
+                  "language_score": _score_or_none, "study_budget_azn": float}
 
 
 def get_user_profile(user_id, db_path=None):
@@ -16,10 +29,17 @@ def get_user_profile(user_id, db_path=None):
     apps = [dict(r) for r in con.execute(
         "SELECT c.scholarship_id, c.status, s.name FROM chosen_applications c "
         "LEFT JOIN scholarships s ON s.id = c.scholarship_id WHERE c.user_id = ?", (user_id,))]
+    programs = [dict(r) for r in con.execute(
+        "SELECT c.program_id, c.status, p.university, p.program_name FROM chosen_programs c "
+        "LEFT JOIN programs p ON p.id = c.program_id WHERE c.user_id = ?", (user_id,))]
     tasks = [dict(r) for r in con.execute(
         "SELECT scholarship_id, task, done_on FROM completed_tasks WHERE user_id = ? "
         "ORDER BY id", (user_id,))]
-    return {"profile": dict(p), "chosen_applications": apps, "completed_tasks": tasks}
+    profile = dict(p)
+    if profile.get("language_score") is None:
+        profile["language_score_note"] = "No IELTS/TOEFL score yet: the test fee is part of the budget."
+    return {"profile": profile, "chosen_applications": apps, "chosen_programs": programs,
+            "completed_tasks": tasks}
 
 
 def update_user_profile(user_id, fields, db_path=None, today=None):
@@ -48,12 +68,21 @@ def update_user_profile(user_id, fields, db_path=None, today=None):
                     raise ToolError(f"Scholarship id {sid} is not in the database.")
                 con.execute("INSERT OR IGNORE INTO chosen_applications (user_id, scholarship_id) "
                             "VALUES (?, ?)", (user_id, sid))
+            elif key == "add_chosen_program":
+                try:
+                    pid = int(value)
+                except (TypeError, ValueError):
+                    raise ToolError("add_chosen_program must be a program id (whole number).")
+                if con.execute("SELECT 1 FROM programs WHERE id = ?", (pid,)).fetchone() is None:
+                    raise ToolError(f"Program id {pid} is not in the database.")
+                con.execute("INSERT OR IGNORE INTO chosen_programs (user_id, program_id) "
+                            "VALUES (?, ?)", (user_id, pid))
             elif key == "completed_task":
                 con.execute("INSERT INTO completed_tasks (user_id, task, done_on) VALUES (?, ?, ?)",
                             (user_id, str(value), today.isoformat()))
             else:
                 raise ToolError(f"Unknown field '{key}'. Allowed: {sorted(PROFILE_FIELDS)} plus "
-                                "add_chosen_application and completed_task.")
+                                "add_chosen_application, add_chosen_program and completed_task.")
             changed.append(key)
         con.commit()
         return {"updated": changed}

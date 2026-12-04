@@ -36,6 +36,55 @@ CREATE TABLE IF NOT EXISTS cost_items (
   last_verified TEXT
 );
 
+-- Verified master's programs. Re-created by data/load_sheet.py on every load.
+CREATE TABLE IF NOT EXISTS programs (
+  id INTEGER PRIMARY KEY,
+  university TEXT NOT NULL,
+  program_name TEXT NOT NULL,
+  country TEXT NOT NULL,
+  city TEXT,
+  field TEXT,
+  degree TEXT,
+  min_gpa REAL,                    -- numeric part only, NULL = not stated
+  min_gpa_text TEXT,
+  language_requirements TEXT,
+  min_language_score REAL,         -- IELTS-style score, NULL = not stated
+  tuition_per_year REAL,           -- 0 = tuition-free, NULL = not stated
+  tuition_currency TEXT,
+  duration_months INTEGER,
+  application_fee REAL,
+  fee_currency TEXT,
+  deadline_text TEXT,
+  next_deadline_date TEXT,
+  required_documents TEXT,
+  source_url TEXT NOT NULL,
+  last_verified TEXT NOT NULL,
+  notes TEXT
+);
+
+-- Monthly living cost per city. Re-created by the loader.
+CREATE TABLE IF NOT EXISTS living_costs (
+  city TEXT NOT NULL,
+  country TEXT,
+  monthly_cost REAL NOT NULL,
+  currency TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  last_verified TEXT NOT NULL,
+  notes TEXT
+);
+
+-- Costs per country (visa_fee, health_insurance_monthly, residence_permit_fee, other_one_time).
+CREATE TABLE IF NOT EXISTS country_costs (
+  country TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  label TEXT,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  last_verified TEXT NOT NULL,
+  notes TEXT
+);
+
 -- Student data. NOT touched by the loader.
 CREATE TABLE IF NOT EXISTS user_profiles (
   user_id TEXT PRIMARY KEY,
@@ -44,7 +93,16 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   english_level TEXT,
   target_countries TEXT,
   savings_azn REAL DEFAULT 0,
-  monthly_saving_azn REAL DEFAULT 0
+  monthly_saving_azn REAL DEFAULT 0,
+  language_score REAL,             -- IELTS-style score; NULL = no test yet
+  study_budget_azn REAL            -- total money available for the whole study period
+);
+
+CREATE TABLE IF NOT EXISTS chosen_programs (
+  user_id TEXT REFERENCES user_profiles(user_id),
+  program_id INTEGER,
+  status TEXT DEFAULT 'planned',
+  PRIMARY KEY (user_id, program_id)
 );
 
 CREATE TABLE IF NOT EXISTS chosen_applications (
