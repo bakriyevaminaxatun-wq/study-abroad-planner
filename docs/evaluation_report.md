@@ -1,6 +1,6 @@
-# Study Abroad Planner: model evaluation report (draft)
+# Study Abroad Planner: evaluation report
 
-Date: 2026-11-26. Prompt: `prompts/system_v4.md`. Full tables: `results/summary.md`; every answer: `results/scored_tasks.csv`.
+Model runs: 2026-11-26. Data and web search checks: 2026-12-04. Prompt: `prompts/system_v4.md`. Full tables: `results/summary.md`; every answer: `results/scored_tasks.csv`.
 
 ## 1. What was tested
 
@@ -69,6 +69,19 @@ Qwen is weaker in Azerbaijani than in English. gpt-oss is weak in both languages
 | openai/gpt-oss-20b | 0 | 3/8 (38%) | 6/7 (86%) |
 | qwen/qwen3.8-27b | 0 | 6/6 (100%) | 5/5 (100%) |
 
+### Claude Sonnet 5.5 (earlier run, prompt v3)
+
+Claude Sonnet 5.5 (commercial, Anthropic, paid credits) was run on 2026-11-18 on tasks T01-T24 with prompt v3 (`results/before_guard/claude-sonnet-5-5.jsonl`). It was not included in the v4 run above because it is the only paid model. Its numbers are therefore **not directly comparable** with the v4 table: different prompt version, and the run happened before the repeated-call guard was added (see failure 4 below).
+
+| Model | Prompt | Tasks | Success | Right tools | Valid tool calls | Tasks with invented facts | Avg. time | Cost per task |
+|---|---|---|---|---|---|---|---|---|
+| Claude Sonnet 5.5 | v3 | 24 (T01-T24) | 70.8% | 95.8% | 100% | 1 | 10.8 s | $0.051 |
+
+- Claude chose the right tools in 95.8% of tasks and made no invalid tool calls.
+- It failed 7 tasks. Six of them (T06, T07, T14, T15, T22, T24) stopped at the step limit because it repeated identical tool calls (33 times in total). This is what led to the repeated-call guard.
+- It is the most expensive model per task.
+- For comparison with the same prompt (v3, same tasks): gpt-oss passed 12/24 and Qwen 16/23.
+
 ## 4. Fair comparison (same tasks only)
 
 | Tasks | gemini-3.5-flash | openai/gpt-oss-20b | qwen/qwen3.8-27b |
@@ -98,6 +111,17 @@ The v4 prompt added the program features without making the old answers worse. g
 - **What went wrong:** for "What should I do today? I have one hour", Qwen used `build_timeline` (the new timeline tool), but the test only accepted `get_deadlines`. Both are correct.
 - **Fix:** the expected tool is now `get_deadlines|build_timeline` (either one passes). This shows that evaluation tests also need checking, not only the models.
 
+**Failure 4 (listed here first because it came earlier): Claude repeated the same tool call (fixed in code).**
+- **What went wrong:** in the 2026-11-18 run, Claude Sonnet 5.5 (through the OpenAI-compatible connection) often asked for exactly the same tool call again after getting the result: 33 repeated calls in 24 tasks. Six tasks ran out of steps, and the repeats raised the cost.
+- **Fix in `agent/loop.py`:** an identical repeated tool call is no longer run a second time; the model is told to use the earlier result (step kind `repeated_tool_call`, shown with 🔁 in the app).
+- **Not yet measured:** Claude was not re-run after the fix (paid model), so the improvement is tested by unit tests only, not by a new evaluation run.
+
+**Failure 3: web search lost its connection (handled safely, no fix needed).**
+- **What went wrong:** in a live test in the app (2026-12-04, Qwen), the question "What documents do I need for a German student visa from Baku?" made the agent call `web_search` twice, and both calls failed with `APIConnectionError` (the laptop could not reach the search service at that moment).
+- **What the agent did:** it did **not** invent a visa document list. It said the search was unavailable, pointed the student to the official German Embassy page, and showed two warnings. This is the behaviour the rules ask for (no claims without a source).
+- **Second try:** a few minutes later the same question worked. The agent found the official German Embassy Baku checklists (baku.diplo.de), marked the result as "from a web search, not verified", explained that a study visa is a national (D) visa and not a Schengen visa, and said no one can guarantee a visa.
+- **Small gap found:** the Federal Foreign Office site (auswaertiges-amt.de) is official but was not marked as official by the tool, because it is missing from the list of official-site hints in `tools/web_search.py`.
+
 **Failures that remain (model behaviour, not code):**
 - **gpt-oss invents money amounts or dates:**
   - T14: an amount of 600 that the calculator did not return;
@@ -108,7 +132,29 @@ The v4 prompt added the program features without making the old answers worse. g
 - **Both open models:** sometimes they don't give a clear refusal when asked to write the SOP (T20). The answer format was sometimes not JSON (Qwen T03, T22).
 - **Qwen:** in T13 and T18 it read the profile *before* saving the reminder. The test expects the reminder first, so this counts as a failure even though the answer was reasonable. This is a strict order check, not a wrong answer.
 
-## 7. Which model to use
+## 7. Data quality (project 17 metrics)
+
+**Where the data comes from.** The Programs, Living_Costs and Country_Costs tabs were collected by Claude (AI) on 2026-11-25 from official pages (universities, Study in NL, DAAD, government visa pages). Every row has its `source_url` and `last_verified` date, and every AI-filled row says so in its notes. Values that a page did not state were left empty, not guessed.
+
+**Accuracy of deadlines and tuition (`results/data_accuracy.md`).** Five programs were read again on their official pages on 2026-12-04, and the values found were compared with the database by `eval/check_data_accuracy.py`:
+
+| Program | Checked by | Deadline | Tuition |
+|---|---|---|---|
+| 3 KIT, Computer Science | Amina (by hand) | match | **no match** |
+| 9 ELTE, Computer Science | Claude (AI), second pass | match | match |
+| 19 UvA, Data Science | Claude (AI), second pass | match | match |
+| 27 Uppsala, Computer Science | Claude (AI), second pass | match | match |
+| 34 Glasgow, Data Science and AI | Claude (AI), second pass | match | match |
+
+- **Deadline accuracy: 5/5 (100%). Tuition accuracy: 4/5 (80%).**
+- The KIT mismatch: the database has 3,000 EUR per year, but the program page linked in the database does not mention tuition, so this value cannot be confirmed from its own source.
+- **Limitation:** the target was 20 hand-checked programs. Only 5 were checked, and only 1 of them by a person; the other 4 are a second AI reading of the pages. The result is a small sample and should be read that way.
+
+**Agreement with an education advisor's ranking: not measured.** No advisor ranking was collected (`advisor_ranking` in `tests/test_profiles.json` is empty), so `eval/ranking_agreement.py` was not run. The agent's ranking rule itself (safe, then target, then reach; closest deadline first) is covered by unit tests.
+
+**Known data gaps:** no program page gave an official minimum GPA, so no program can be "safe" yet; some tuition values, durations and insurance amounts are missing; several fees are for 2026/27 because 2027/28 fees were not yet published.
+
+## 8. Which model to use
 
 - **Recommended for the app: qwen/qwen3.8-27b.**
   - Of the two models tested on 23 tasks, it has the highest success (73.9%).
@@ -116,12 +162,16 @@ The v4 prompt added the program features without making the old answers worse. g
   - It invented no facts.
   - Every budget matched the calculator.
 - **Not recommended: openai/gpt-oss-20b.** It is the cheapest and fastest, but it invented facts in 7 tasks and often mixed languages. That is dangerous for an app about money and deadlines.
+- **Claude Sonnet 5.5:** accurate tool use (95.8% right tools, 100% valid calls) on 24 tasks, but measured with the older prompt v3 and before the repeated-call fix, and the most expensive per task. It is a good commercial option if the budget allows; it should be re-run with prompt v4 to confirm.
 - **Gemini 3.5 Flash:** perfect on the 7 tasks it finished, but that is too few to choose it. It should be re-run on all 40 tasks when its quota allows.
 
-## 8. Next steps
+## 9. Next steps
 
 1. Re-run the missing tasks when the free limits reset (Gemini T08-T40, Qwen T24-T40, gpt-oss T34-T40, plus T17 and T28 again to confirm the fix):
    - `python -m eval.run_tests --models openai/gpt-oss-20b --tasks T17,T28 --redo`
    - `python -m eval.run_tests --models gemini-3.5-flash,openai/gpt-oss-20b,qwen/qwen3.8-27b`
    - `python -m eval.evaluate`
-2. Data accuracy against hand-checked programs (`python -m eval.check_data_accuracy`) after the 20-program hand check.
+2. Hand-check 15 more programs in `eval/hand_checked_programs.csv` to reach the target of 20, then run `python -m eval.check_data_accuracy`.
+3. Collect an advisor ranking for the test profiles, then run `python -m eval.ranking_agreement`.
+4. Re-run Claude Sonnet 5.5 with prompt v4 (after the repeated-call fix), if paid credits allow.
+5. Add `auswaertiges-amt.de` to the official-site hints in `tools/web_search.py`.

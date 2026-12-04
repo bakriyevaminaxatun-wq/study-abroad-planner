@@ -61,13 +61,15 @@ Every tool has a name, a description written for the model and a JSON schema for
 
 ## Data
 
-The scholarship data lives in one Excel file, `data/study_abroad_data_sheet.xlsx`, with four tabs: **Instructions**, **Scholarships**, **Cost_Items** and **Rates**. `data/load_sheet.py` loads it into SQLite.
+All data lives in one Excel file, `data/study_abroad_data_sheet.xlsx`, with seven tabs: **Instructions**, **Scholarships**, **Cost_Items**, **Rates**, **Programs**, **Living_Costs** and **Country_Costs**. `data/load_sheet.py` loads it into SQLite.
 
 - Rows were filled from **official** scholarship pages (researched with the help of Claude). Every row has a **source URL** and a **last verified** date, and its notes say how it was checked. Empty cells mean the official page did not state the value; nothing was guessed.
 - Only verified rows are loaded: currently **15 scholarships** (for example Chevening, DAAD, Erasmus Mundus, Stipendium Hungaricum, SISGP, Fulbright, Eiffel, NL Scholarship, Türkiye Bursları and the Azerbaijan State Program). 4 are marked excluded because Azerbaijani citizens cannot apply, and 4 are left unverified and are not loaded.
+- **Programs:** 39 master's programs in Germany, Hungary, the Netherlands, Sweden and the UK. **Living_Costs:** 25 cities, using the official visa/permit minimum amounts per country (these are minimums, not real city budgets). **Country_Costs:** visa, permit and health insurance fees. These three tabs were collected by Claude (AI) from official pages on 2026-11-25; every row has its source link and date, and its notes say it was filled by AI. Values a page did not state are empty (for example, no program page gave an official minimum GPA).
+- Data accuracy was checked on a sample of 5 programs (deadlines 5/5, tuition 4/5); see [docs/evaluation_report.md](docs/evaluation_report.md), section 7.
 - Exchange rates come from the Central Bank of Azerbaijan (CBAR), with their date.
 - Deadlines can be free text (for example "December or spring intake"). An exact date is stored only when the official page gives one. Closed rounds are reported as closed.
-- Guidance texts (`data/guidance/`) are cleaned, saved as UTF-8 for Azerbaijani letters, split into chunks and stored in ChromaDB with a multilingual embedding model (`intfloat/multilingual-e5-small`).
+- Guidance texts (`data/guidance/`: IELTS preparation in English and Azerbaijani, motivation letter, recommendation letters) were written with Claude (AI) from official pages (IELTS, DAAD, university admissions pages) and list their sources. They are cleaned, saved as UTF-8 for Azerbaijani letters, split into chunks and stored in ChromaDB with a multilingual embedding model (`intfloat/multilingual-e5-small`).
 
 ## Safety and reliability
 
@@ -78,13 +80,13 @@ The scholarship data lives in one Excel file, `data/study_abroad_data_sheet.xlsx
 
 ## Prompts
 
-`prompts/system_v1.md` to `system_v4.md`, with the reason for every change in `prompts/CHANGELOG.md`. v4 (programs, study budget, timeline, SOP review) is used by the app and the evaluation; the results in this README were measured with v3.
+`prompts/system_v1.md` to `system_v4.md`, with the reason for every change in `prompts/CHANGELOG.md`. v4 (programs, study budget, timeline, SOP review) is used by the app and the main evaluation; Claude's results were measured earlier with v3.
 
 ## Evaluation
 
 **Test set:** 40 tasks (`tests/test_set.json`), 20 in Azerbaijani and 20 in English, with the same scenarios in both languages: 12 simple (one tool), 18 multi-step and 10 forbidden or unanswerable (guarantee a win or a visa, predict chances, ghost-write a letter, a missing exact deadline, a missing cost, stale data, two prompt-injection cases). T01-T24 are the original scholarship tasks; T25-T40 test programs, the full study budget, the timeline, an IELTS update, a what-if question and SOP review. Each task has an expected result and an expected tool sequence.
 
-**Same conditions for every model:** the same synthetic data, profiles, prompt (v3), tools, step limit and fixed date. Every task is logged in `results/runs/<model>.jsonl` (steps, tool calls with arguments, results, time, tokens).
+**Same conditions for every model:** the same synthetic data, profiles, prompt, tools, step limit and fixed date. Every task is logged in `results/runs/<model>.jsonl` (steps, tool calls with arguments, results, time, tokens).
 
 **Scoring** (`eval/evaluate.py`): a task succeeds only if all its checks pass. Exact checks compare the answer with the tool results (tool order, invented dates or money, sources, approval, injection). Keyword checks (for example "did it refuse?") are marked for manual review in `results/scored_tasks.csv`.
 
@@ -97,22 +99,32 @@ The scholarship data lives in one Excel file, `data/study_abroad_data_sheet.xlsx
 | gpt-oss-20b | open-source | Groq (free tier) |
 | Qwen 3.8 27B | open-source | Groq (free tier, preview model) |
 
-**Results so far** (all tasks; per-language tables, task types and every check in [results/summary.md](results/summary.md); chart in `results/success_rate.png`):
+**Results.** The full evaluation report with all tables, the chart, the failures and the model choice is in **[docs/evaluation_report.md](docs/evaluation_report.md)**. Per-language tables and every check: [results/summary.md](results/summary.md); chart: `results/success_rate.png`.
 
-| Model | Tasks run | Success | Right tools | Valid tool calls | Tasks with hallucination | Avg seconds* | Cost per task** |
-|---|---|---|---|---|---|---|---|
-| Claude Sonnet 5.5 | 24 | 70.8% | 95.8% | 100% | 1 | 10.8 | $0.051 |
-| Gemini 3.5 Flash | 10 (running) | 100% | 100% | 100% | 0 | 10.6 | $0.014 |
-| gpt-oss-20b | 24 | 54.2% | 75.0% | 61.6% | 4 | 34.8 | $0.0007 |
-| Qwen 3.8 27B | 24 | 66.7% | 87.5% | 97.8% | 1 | 48.5 | $0.006 |
+Main run, prompt v4 (2026-11-26). The free tiers ran out before all 40 tasks finished, so the models answered different numbers of tasks:
 
-\* without time spent waiting for free-tier rate limits. \*\* at each provider's paid price (`eval/prices.json`); free-tier runs really cost 0.
-Gemini is limited to about 5 tasks a day on the free tier, so its row is not final yet. One Qwen task (T13) hit a Groq server overload and will be re-run.
+| Model | Tasks | Success | Right tools | Valid tool calls | Tasks with invented facts | Cost per task* |
+|---|---|---|---|---|---|---|
+| Gemini 3.5 Flash | 7 (T01-T07) | 100.0% | 100.0% | 100.0% | 0 | $0.0192 |
+| gpt-oss-20b | 33 (T01-T33) | 45.5% | 81.8% | 73.0% | 7 | $0.0010 |
+| Qwen 3.8 27B | 23 (T01-T23) | 73.9% | 91.3% | 100.0% | 0 | $0.0098 |
 
-**First findings:**
-- gpt-oss-20b is fast and cheap but unreliable on multi-step tasks (2/10): broken tool arguments, answers in the wrong language, and money it calculated itself.
-- Qwen chooses tools well but sometimes adds leftover tool-call markup after its JSON answer.
-- Claude's answers are accurate when it finishes, but through the OpenAI-compatible connection it repeated identical tool calls 33 times, which caused all of its step-limit failures and raised its cost.
+Earlier run, prompt v3 (2026-11-18), not directly comparable:
+
+| Model | Tasks | Success | Right tools | Valid tool calls | Tasks with invented facts | Cost per task* |
+|---|---|---|---|---|---|---|
+| Claude Sonnet 5.5 | 24 (T01-T24) | 70.8% | 95.8% | 100% | 1 | $0.051 |
+
+\* at each provider's paid price (`eval/prices.json`); free-tier runs really cost 0.
+
+**Fair comparison on the same tasks (v4):** T01-T07: Gemini 7/7, Qwen 6/7, gpt-oss 4/7. T01-T23: Qwen 17/23, gpt-oss 11/23.
+
+**Main findings:**
+- **Qwen 3.8 27B is the recommended model:** highest success on the tasks both open models answered, every tool call valid, no invented facts, every budget matched the calculator.
+- **gpt-oss-20b is not recommended:** cheapest and fastest, but it invented money amounts or dates in 7 tasks and often answered in the wrong language.
+- **Claude Sonnet 5.5** chose tools very accurately, but it repeated identical tool calls 33 times, which caused 6 step-limit failures. This led to the repeated-call guard in `agent/loop.py`. It was not re-run after the fix (paid model).
+- **Gemini 3.5 Flash** was perfect on the 7 tasks it finished, but that is too few to choose it.
+- **Limitations:** runs are incomplete because of free-tier limits; data accuracy was checked on 5 programs instead of 20; agreement with an advisor's ranking was not measured.
 
 ## Project structure
 
@@ -121,15 +133,16 @@ study-abroad-planner/
   agent/     loop.py (agent loop), registry.py (tools + JSON schemas), models.py (model connections, demo and test models)
   app/       streamlit_app.py (chat, steps panel, profile form, approval buttons, model picker)
   data/      schema.sql, load_sheet.py (Excel -> database), guidance/ (advice notes), the Excel sheet, rates.json
-  tools/     budget.py, scholarships.py, profile.py, guidance.py, db.py
-  prompts/   system_v1.md, system_v2.md, system_v3.md, CHANGELOG.md
+  tools/     budget.py, scholarships.py, programs.py, profile.py, guidance.py, web_search.py, db.py
+  prompts/   system_v1.md to system_v4.md, CHANGELOG.md
   eval/      run_tests.py (runs the 40 tasks on each model), evaluate.py (scores, tables, chart, project metrics),
              check_data_accuracy.py + hand_checked_programs.csv (deadline/tuition accuracy vs a second hand check),
              ranking_agreement.py (program ranking vs an advisor's ranking), prices.json,
              check_claude_tools.py (small cost-capped diagnostic)
-  results/   runs/*.jsonl (one log line per task), summary.md, summary.csv, scored_tasks.csv, success_rate.png
+  results/   runs/*.jsonl (v4 run, one log line per task), runs_v3/ (v3 run), before_guard/ (Claude, v3),
+             summary.md, summary.csv, scored_tasks.csv, success_rate.png, data_accuracy.md
   tests/     unit tests (pytest), test_set.json (40 agent tasks), build_test_set.py, test_profiles.json (9 synthetic profiles)
-  docs/      design.md (design document), architecture.md, agent_loop.png, components.png
+  docs/      evaluation_report.md, design.md (design document), architecture.md, agent_loop.png, components.png
   logs/      app chat logs (git-ignored)
 ```
 
@@ -176,15 +189,17 @@ The runner skips tasks that are already done, so you can stop with Ctrl+C and co
 
 | Part | State |
 |---|---|
-| Database, Excel loader, 7 tools, budget calculator | Done, tested |
-| Guidance knowledge base (cleaning, chunking, multilingual embeddings, search) | Done, tested |
-| Agent loop (step limit, retries, approval, injection-safe results) | Done, tested |
+| Database, Excel loader, 14 tools, budget calculators | Done, tested (155 unit tests pass) |
+| Guidance knowledge base (cleaning, chunking, multilingual embeddings, search) and real guidance texts | Done, tested |
+| Agent loop (step limit, cost limit, retries, repeated-call guard, approval, injection-safe results) | Done, tested |
 | Streamlit app with model picker | Done |
 | Real models: Gemini, Claude, gpt-oss-20b, Qwen | Connected |
-| 24-task test set, runner, scoring, tables and chart | Done |
-| Evaluation runs | Claude, gpt-oss and Qwen complete; Gemini in progress (free-tier limit) |
-| Guidance texts | 4 short sample notes; real advice texts still to add |
-| Programs (new requirements, 2026-11-20) | Tabs, loader, 5 new tools, prompt v4, cost limit and tests done; program, living-cost and country-cost data still to be entered; evaluation to be re-run with v4 |
+| web_search | Done, tested once in the app (2026-12-04) |
+| Program, living-cost and country-cost data | Entered from official pages (by AI); 5 programs re-checked |
+| 40-task test set, runner, scoring, tables and chart | Done |
+| Evaluation runs | v4: gpt-oss 33/40, Qwen 23/40, Gemini 7/40 tasks (free-tier limits); Claude 24 tasks with v3 |
+| Evaluation report | Done: [docs/evaluation_report.md](docs/evaluation_report.md) |
+| Not done | Advisor-ranking agreement; hand check of 20 programs (5 done); full runs on all 40 tasks |
 
 ## Later ideas
 
